@@ -2145,6 +2145,14 @@ function isRetiredRiskStatus(status: RiskStatus) {
   return status === 'Closed' || status === 'Rejected' || status === 'Converted to Issue';
 }
 
+function isAcceptedRisk(risk: Pick<Risk, 'status' | 'responseType'>) {
+  return !isRetiredRiskStatus(risk.status) && risk.responseType === 'Accept';
+}
+
+function isActivelyManagedRisk(risk: Pick<Risk, 'status' | 'responseType'>) {
+  return !isRetiredRiskStatus(risk.status) && risk.responseType !== 'Accept';
+}
+
 function normalizeRiskComments(value: unknown): RiskComment[] {
   if (!Array.isArray(value)) {
     return [];
@@ -5492,6 +5500,7 @@ function Sidebar({
   const [newDesc, setNewDesc] = useState('');
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
+  const activeRiskCount = activeProject.risks.filter(isActivelyManagedRisk).length;
 
   const navItems: {id: View; label: string; icon: string}[] = [
     {id: 'risk', label: 'Risk Register', icon: 'security'},
@@ -5579,7 +5588,7 @@ function Sidebar({
           ) : null}
           {boardLoaded ? (
             <div className="mt-2 flex items-center gap-3 text-[10px] font-semibold text-slate-400">
-              <span>{activeProject.risks.length} risk{activeProject.risks.length !== 1 ? 's' : ''}</span>
+              <span>{activeRiskCount} active risk{activeRiskCount !== 1 ? 's' : ''}</span>
               <span>·</span>
               <span>{activeProject.decisions.length} decision{activeProject.decisions.length !== 1 ? 's' : ''}</span>
             </div>
@@ -5651,6 +5660,7 @@ function Sidebar({
             <div className="flex-1 overflow-y-auto p-3">
               {projects.map((project) => {
                 const isActive = project.id === activeProject.id;
+                const activeRiskCount = project.risks.filter(isActivelyManagedRisk).length;
                 return (
                   <div
                     key={project.id}
@@ -5728,7 +5738,7 @@ function Sidebar({
                           </div>
                         ) : null}
                         <div className="mt-1 flex items-center gap-2 text-[10px] font-semibold text-slate-400">
-                          <span>{project.risks.length} risk{project.risks.length !== 1 ? 's' : ''}</span>
+                          <span>{activeRiskCount} active risk{activeRiskCount !== 1 ? 's' : ''}</span>
                           <span>·</span>
                           <span>{project.decisions.length} decision{project.decisions.length !== 1 ? 's' : ''}</span>
                         </div>
@@ -8238,6 +8248,7 @@ function RiskRegisterPage({
   const [heatmapHideLowRisks, setHeatmapHideLowRisks] = useState(false);
   const [heatmapIncludePendingRisks, setHeatmapIncludePendingRisks] = useState(true);
   const [heatmapSettingsOpen, setHeatmapSettingsOpen] = useState(false);
+  const [riskView, setRiskView] = useState<'active' | 'accepted'>('active');
   const [statusFilter, setStatusFilter] = useState<'All' | RiskStatus>('All');
   const [ownerFilter, setOwnerFilter] = useState('All');
   const [severityFilter, setSeverityFilter] = useState<'All' | RiskSeverity>('All');
@@ -8260,12 +8271,17 @@ function RiskRegisterPage({
   }
 
   const openRisks = risks
-    .filter((risk) => !isRetiredRiskStatus(risk.status))
+    .filter(isActivelyManagedRisk)
     .sort((left, right) => {
       const severityOrder = {High: 0, Medium: 1, Low: 2};
       return severityOrder[left.severity] - severityOrder[right.severity];
     });
-  const filteredOpenRisks = openRisks.filter((risk) => {
+  const acceptedRisks = risks.filter(isAcceptedRisk).sort((left, right) => {
+    const severityOrder = {High: 0, Medium: 1, Low: 2};
+    return severityOrder[left.severity] - severityOrder[right.severity];
+  });
+  const viewRisks = riskView === 'active' ? openRisks : acceptedRisks;
+  const filteredViewRisks = viewRisks.filter((risk) => {
     if (statusFilter !== 'All' && risk.status !== statusFilter) {
       return false;
     }
@@ -8333,7 +8349,7 @@ function RiskRegisterPage({
   const heatmapValues = createHeatmapValues(heatmapRisks);
   const heatmapRiskMap = createHeatmapRiskMap(heatmapRisks);
   const highlightedHeatmapCell =
-    isRiskDrawerOpen && selectedRisk
+    isRiskDrawerOpen && selectedRisk && isActivelyManagedRisk(selectedRisk)
       ? {likelihood: selectedRisk.likelihood, impact: selectedRisk.impact}
       : null;
   const heatmapMatches = selectedHeatmapCell
@@ -8370,7 +8386,7 @@ function RiskRegisterPage({
     return () => window.clearTimeout(timeoutId);
   }, [heatmapExportState]);
 
-  const currentOwnerOptions = Array.from(new Set(openRisks.map((risk) => risk.owner))).sort();
+  const currentOwnerOptions = Array.from(new Set(viewRisks.map((risk) => risk.owner))).sort();
 
   function handleDownloadCurrentRisks() {
     const headers = [
@@ -8385,7 +8401,7 @@ function RiskRegisterPage({
       'Linked Decision',
       'Statement',
     ];
-    const rows = filteredOpenRisks.map((risk) => [
+    const rows = filteredViewRisks.map((risk) => [
       risk.id,
       risk.title,
       risk.status,
@@ -8408,7 +8424,7 @@ function RiskRegisterPage({
     const url = window.URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = 'risk-register-current-risks.csv';
+    anchor.download = `risk-register-${riskView}-risks.csv`;
     anchor.click();
     window.URL.revokeObjectURL(url);
   }
@@ -8493,6 +8509,7 @@ function RiskRegisterPage({
             <div className="mb-4 text-[11px] font-bold uppercase tracking-[0.22em] text-slate-500">Register Snapshot</div>
             <div className="grid grid-cols-2 gap-3">
               <SummaryMetricCard label="Active Risks" tone="text-on-surface" value={String(activeRisks)} />
+              <SummaryMetricCard label="Accepted Risks" tone="text-primary" value={String(acceptedRisks.length)} />
               <SummaryMetricCard label="Retired Risks" tone="text-slate-500" value={String(retiredRisks.length)} />
               <SummaryMetricCard label="Monitoring" tone="text-sky-700" value={String(monitoringCount)} />
               <SummaryMetricCard label="Average Score" tone="text-amber-700" value={averageScore} />
@@ -8500,7 +8517,7 @@ function RiskRegisterPage({
           </div>
 
           <div className="min-w-0 rounded-3xl bg-white px-5 py-4 shadow-[0_12px_34px_rgba(42,52,57,0.05)]">
-            <div className="mb-4 text-[11px] font-bold uppercase tracking-[0.22em] text-slate-500">Severity Breakdown</div>
+            <div className="mb-4 text-[11px] font-bold uppercase tracking-[0.22em] text-slate-500">Active Risk Severity</div>
             <SeverityBreakdownChart
               bars={[
                 {label: 'High', value: highCount, color: 'bg-error', textColor: 'text-error'},
@@ -8513,7 +8530,7 @@ function RiskRegisterPage({
           <div className="relative min-w-0 rounded-3xl bg-white px-5 py-4 shadow-[0_12px_34px_rgba(42,52,57,0.05)]">
             <div className="mb-3">
               <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-slate-500">
-                Risk Distribution Heatmap
+                Active Risk Distribution Heatmap
               </div>
               {heatmapExportState !== 'idle' ? (
                 <div
@@ -8789,11 +8806,36 @@ function RiskRegisterPage({
       </section>
 
       <section className="overflow-hidden rounded-[1.75rem] bg-white shadow-[0_14px_40px_rgba(42,52,57,0.06)]">
+        <div className="border-b border-slate-200/70 px-6 py-4">
+          <div aria-label="Risk views" className="inline-flex gap-1 rounded-xl bg-slate-100 p-1">
+            {(['active', 'accepted'] as const).map((view) => (
+              <button
+                key={view}
+                aria-pressed={riskView === view}
+                className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${riskView === view ? 'bg-white text-primary shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}
+                onClick={() => {
+                  setRiskView(view);
+                  setStatusFilter('All');
+                  setOwnerFilter('All');
+                  setSeverityFilter('All');
+                }}
+                type="button"
+              >
+                {view === 'active' ? `Active Risks (${openRisks.length})` : `Accepted Risks (${acceptedRisks.length})`}
+              </button>
+            ))}
+          </div>
+          <p className="mt-3 text-sm text-on-surface-variant">
+            {riskView === 'active'
+              ? 'Risks being actively managed. Accepted risks are tracked in their own view.'
+              : 'Risks with an Accept response. Open a risk to review it or change its response to return it to active management.'}
+          </p>
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 px-6 py-4">
           <div>
-            <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500">Current Risks</div>
+            <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500">{riskView === 'active' ? 'Active Risks' : 'Accepted Risks'}</div>
             <div className="mt-1 text-sm text-on-surface-variant">
-              {filteredOpenRisks.length} shown of {openRisks.length} open risks
+              {filteredViewRisks.length} shown of {viewRisks.length} {riskView} risks
             </div>
           </div>
           <div className="flex gap-2">
@@ -8807,10 +8849,10 @@ function RiskRegisterPage({
               <span className="material-symbols-outlined text-[19px]">add</span>
             </button>
             <button
-              aria-label="Download current risks"
+              aria-label={`Download ${riskView} risks`}
               className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-600 transition hover:bg-slate-200 hover:text-slate-900"
               onClick={handleDownloadCurrentRisks}
-              title="Download current risks"
+              title={`Download ${riskView} risks`}
               type="button"
             >
               <span className="material-symbols-outlined text-[19px]">download</span>
@@ -8818,7 +8860,7 @@ function RiskRegisterPage({
           </div>
         </div>
 
-        {openRisks.length === 0 && retiredRisks.length === 0 ? (
+        {risks.length === 0 && riskView === 'active' ? (
           <div className="px-6 py-12">
             <div className="rounded-3xl border border-dashed border-slate-300 bg-slate-50 px-6 py-10 text-center">
               <div className="text-lg font-bold text-on-surface">No risks in this project yet</div>
@@ -8892,7 +8934,18 @@ function RiskRegisterPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredOpenRisks.map((risk, index) => {
+                  {filteredViewRisks.length === 0 ? (
+                    <tr>
+                      <td className="px-6 py-10 text-center text-sm text-on-surface-variant" colSpan={8}>
+                        {viewRisks.length > 0
+                          ? 'No risks match the selected filters.'
+                          : riskView === 'active'
+                            ? 'No risks are currently being actively managed. Accepted and retired risks are tracked separately.'
+                            : 'No accepted risks. Set a risk’s response to Accept to move it here.'}
+                      </td>
+                    </tr>
+                  ) : null}
+                  {filteredViewRisks.map((risk, index) => {
                     const selected = risk.id === selectedRiskId;
                     return (
                       <tr
